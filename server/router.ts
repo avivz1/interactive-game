@@ -3,6 +3,7 @@
 import { CREATURE_LIMITS, makeCreature, type CreatureAI } from './creature.js';
 import { hashIp } from './crypto.js';
 import { ApiError } from './errors.js';
+import { readDiag, saveDiag } from './diag.js';
 import { closeSession, join, pair, pollForTv, submitAnswer, type Ctx } from './pairing.js';
 import type { Store } from './store.js';
 
@@ -101,6 +102,15 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
     if (path === '/join') {
       allow(req, 'POST');
       return json(200, await join(ctx, await readJson(req)));
+    }
+    const d = /^\/diag\/(?:([A-Za-z0-9_-]{16})|(\d{6}))$/.exec(path);
+    if (d) {
+      if (d[1]) {
+        allow(req, 'POST');
+        return json(200, await saveDiag(ctx, d[1], bearer(req), await readJson(req)));
+      }
+      allow(req, 'GET');
+      return json(200, await readDiag(ctx, d[2]));
     }
     const m = /^\/session\/([A-Za-z0-9_-]{16})(\/answer)?$/.exec(path);
     if (m) {

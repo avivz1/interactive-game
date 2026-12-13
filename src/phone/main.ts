@@ -3,6 +3,8 @@
 // The language chosen here (Hebrew by default) is also sent to the TV.
 
 import type { JoinResponse } from '../shared/api';
+import { ConnLog } from '../shared/diag';
+import { formatCode } from '../shared/api';
 import { h, mount } from '../shared/dom';
 import { HttpError, apiFetch, sleep } from '../shared/http';
 import { LANGS, apiErrorText, applyDocumentLang, emojiText, getLang, onLangChange, setLang, t } from '../shared/i18n';
@@ -145,10 +147,11 @@ async function closeRemote(session: JoinResponse): Promise<void> {
   }
 }
 
-function showFailure(message: () => string): void {
+function showFailure(message: () => string, logCode: string | null = null): void {
   show(() => [
     h('h1', { text: t('ph.not_connected') }),
     h('p', { class: 'error', testid: 'error', text: message() }),
+    logCode ? h('p', { class: 'small', testid: 'log-code', text: t('ph.log_code', { code: formatCode(logCode) }), attrs: { dir: 'auto' } }) : null,
     h('button', { class: 'btn primary', text: t('btn.try_again'), on: { click: () => location.replace('/phone/') } }),
   ]);
 }
@@ -180,7 +183,15 @@ async function start(session: JoinResponse): Promise<void> {
   video.srcObject = stream;
   void video.play().catch(() => undefined);
 
-  const sender = new Sender();
+  const log = new ConnLog('phone');
+  log.add('camera ' + stream.getVideoTracks().map((tr) => { const st = tr.getSettings(); return `${st.width}x${st.height} ${tr.label}`; }).join(', '));
+  const sender = new Sender(log);
+  /** Saves the connection log (before the connection is closed); returns its code. */
+  const saveLog = async (why: string): Promise<string | null> => {
+    log.add('result ' + why);
+    await log.stats(sender.pc);
+    return log.upload(session.sid, session.phoneToken);
+  };
   const state: Live = { session, sender, stream, video, pose: null, facing: 'environment', timers: [], ended: false, cameraError: null };
   live = state;
 
@@ -188,8 +199,10 @@ async function start(session: JoinResponse): Promise<void> {
     const answer = await sender.answer(session.offer);
     await apiFetch('/api/session/' + session.sid + '/answer', { method: 'POST', body: { answer }, token: session.phoneToken });
   } catch (err) {
+    log.add('error ' + errorText(err));
+    const code = await saveLog('could not answer');
     stopLive(false);
-    showFailure(() => errorText(err));
+    showFailure(() => errorText(err), code);
     return;
   }
 
@@ -197,8 +210,10 @@ async function start(session: JoinResponse): Promise<void> {
   const connected = await waitForConnected(sender.pc, 20000);
   if (live !== state) return;
   if (!connected) {
+    const code = await saveLog('no connection within 20 s');
+    if (live !== state) return;
     stopLive(false);
-    showFailure(() => t('ph.no_route'));
+    showFailure(() => t('ph.no_route'), code);
     return;
   }
 
@@ -216,10 +231,14 @@ async function start(session: JoinResponse): Promise<void> {
   }
   if (live !== state) return;
   if (lan !== true) {
+    const code = await saveLog('not a local-network route (' + route + ')');
+    if (live !== state) return;
     stopLive(true);
-    showFailure(() => t('ph.not_lan') + ' (' + route + ')');
+    showFailure(() => t('ph.not_lan') + ' (' + route + ')', code);
     return;
   }
+  // connected: keep a log of the good case too (for comparing)
+  void saveLog('connected (' + route + ')');
 
   try {
     await sender.setTrack(stream.getVideoTracks()[0]);

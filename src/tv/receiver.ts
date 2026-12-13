@@ -1,5 +1,7 @@
 // TV side of the WebRTC link: creates the offer, receives video + data channels.
 
+import type { ConnLog } from '../shared/diag';
+import { sdpCandidates } from '../shared/diag';
 import { parseCtl } from '../shared/protocol';
 import { RTC_CONFIG, preferH264, waitForIceGathering } from '../shared/rtc';
 import { checkRemoteSdp, stripGlobalIPv6 } from '../shared/sdp';
@@ -16,8 +18,9 @@ export class Receiver {
   /** Set when the phone said goodbye before the live view took over the channel. */
   byeSeen = false;
 
-  constructor() {
+  constructor(private readonly log: ConnLog | null = null) {
     this.pc = new RTCPeerConnection(RTC_CONFIG);
+    if (log) log.watch(this.pc);
     let legacy = false;
     let codec = 'default';
     try {
@@ -47,12 +50,18 @@ export class Receiver {
     await waitForIceGathering(this.pc, 2500);
     const sdp = this.pc.localDescription ? this.pc.localDescription.sdp : '';
     if (!sdp) throw new Error('No local description');
-    return stripGlobalIPv6(sdp);
+    const sent = stripGlobalIPv6(sdp);
+    if (this.log) this.log.add('offer sent with: ' + (sdpCandidates(sent).join(', ') || 'no addresses'));
+    return sent;
   }
 
   /** Applies the phone's answer; refuses answers from devices outside the local network. */
   async acceptAnswer(sdp: string): Promise<void> {
     const checked = checkRemoteSdp(sdp);
+    if (this.log) {
+      this.log.add('phone answer with: ' + (sdpCandidates(sdp).join(', ') || 'no addresses'));
+      this.log.add(checked.ok ? 'kept: ' + (sdpCandidates(checked.sdp).join(', ') || 'none') : 'answer refused: ' + checked.reason);
+    }
     if (!checked.ok) throw new Error('The phone is ' + checked.reason + '.');
     await this.pc.setRemoteDescription({ type: 'answer', sdp: checked.sdp });
   }

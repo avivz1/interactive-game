@@ -10,6 +10,7 @@ import type {
 } from '../src/shared/api.js';
 import { EMOJI } from '../src/shared/api.js';
 import { randomCode, randomPair, randomToken, safeEqual, sha256 } from './crypto.js';
+import { noteDiagPhone, noteDiagTv } from './diag.js';
 import { ApiError } from './errors.js';
 import type { Store } from './store.js';
 
@@ -131,6 +132,7 @@ export async function pair(ctx: Ctx, body: Record<string, unknown>): Promise<Pai
   };
   await ctx.store.set(keys.session(sid), JSON.stringify(rec), SESSION_TTL_SEC);
   await ctx.store.set(keys.key(keyHash), sid, CODE_TTL_SEC);
+  await noteDiagTv(ctx, sid, code, rec.tvTokenHash);
 
   return { sid, code, key, tvToken, emoji: rec.emoji, expiresInMs: CODE_TTL_SEC * 1000, pollMs: 1000 };
 }
@@ -175,6 +177,7 @@ export async function join(ctx: Ctx, body: Record<string, unknown>): Promise<Joi
     rec.state = 'joined';
     rec.phoneTokenHash = sha256(phoneToken);
     await saveSession(ctx, sid, rec);
+    await noteDiagPhone(ctx, sid, rec.phoneTokenHash);
     return { sid, phoneToken, offer: rec.offer, emoji: rec.emoji };
   } catch (err) {
     // A transient store failure must not leave the session claimed by nobody.
