@@ -196,7 +196,7 @@ test('both devices save a connection log under the pairing code, and the TV keep
   // the log tells how they connected: addresses on both sides and the address pairs tried
   expect(l.tv!.log.some((x) => x.includes('offer sent with'))).toBe(true);
   expect(l.phone!.log.some((x) => x.includes('answer sent with'))).toBe(true);
-  expect(l.tv!.log.some((x) => /^\+\d+ms pair succeeded/.test(x))).toBe(true);
+  expect(l.tv!.log.some((x) => /^\+\d+ms end pair succeeded/.test(x))).toBe(true);
 });
 
 test('Hebrew by default, and the language chosen on the phone reaches the TV', async ({ browser }) => {

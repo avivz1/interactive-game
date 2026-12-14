@@ -1,7 +1,7 @@
 // Phone side of the WebRTC link: answers the TV's offer and sends the camera.
 
 import type { ConnLog } from '../shared/diag';
-import { sdpCandidates } from '../shared/diag';
+import { sdpCandidates, sdpIce } from '../shared/diag';
 import { RTC_CONFIG, preferH264, waitForIceGathering } from '../shared/rtc';
 import { checkRemoteSdp, stripGlobalIPv6 } from '../shared/sdp';
 
@@ -43,7 +43,7 @@ export class Sender {
   async answer(offer: string): Promise<string> {
     const checked = checkRemoteSdp(offer);
     if (this.log) {
-      this.log.add('tv offer with: ' + (sdpCandidates(offer).join(', ') || 'no addresses'));
+      this.log.add('tv offer with: ' + (sdpCandidates(offer).join(', ') || 'no addresses') + ' | ' + sdpIce(offer));
       this.log.add(checked.ok ? 'kept: ' + (sdpCandidates(checked.sdp).join(', ') || 'none') : 'offer refused: ' + checked.reason);
     }
     if (!checked.ok) throw new NotLocalError(checked.reason);
@@ -58,7 +58,7 @@ export class Sender {
     const sdp = this.pc.localDescription ? this.pc.localDescription.sdp : '';
     if (!sdp) throw new Error('Could not create an answer.');
     const sent = stripGlobalIPv6(sdp);
-    if (this.log) this.log.add('answer sent with: ' + (sdpCandidates(sent).join(', ') || 'no addresses'));
+    if (this.log) this.log.add('answer sent with: ' + (sdpCandidates(sent).join(', ') || 'no addresses') + ' | ' + sdpIce(sent));
     return sent;
   }
 

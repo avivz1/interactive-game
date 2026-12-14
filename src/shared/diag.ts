@@ -24,6 +24,14 @@ export function sdpCandidates(sdp: string): string[] {
     .map(describeCandidate);
 }
 
+/** The connection credentials in an SDP (they must match on both sides): "ufrag ab12 pwd 24 chars". */
+export function sdpIce(sdp: string): string {
+  const ufrags = Array.from(new Set((sdp.match(/a=ice-ufrag:(\S+)/g) || []).map((l) => l.slice(12))));
+  const pwd = /a=ice-pwd:(\S+)/.exec(sdp);
+  const lite = /a=ice-lite/.test(sdp) ? ' ice-lite' : '';
+  return `ufrag ${ufrags.join('/') || 'none'} pwd ${pwd ? pwd[1].length + ' chars' : 'none'}${lite}`;
+}
+
 type StatsLike = { type: string; id: string; [key: string]: unknown };
 
 const str = (v: unknown) => (v === undefined || v === null ? '-' : String(v));
@@ -31,6 +39,8 @@ const str = (v: unknown) => (v === undefined || v === null ? '-' : String(v));
 export class ConnLog {
   readonly lines: string[] = [];
   private readonly t0 = Date.now();
+  private sampler: ReturnType<typeof setInterval> | null = null;
+  private seenCandidates = new Set<string>();
 
   constructor(readonly side: 'tv' | 'phone') {
     const nav = navigator as Navigator & { connection?: { type?: string; effectiveType?: string } };
@@ -48,7 +58,20 @@ export class ConnLog {
   /** Logs the connection's own events: states, each address found, gathering errors. */
   watch(pc: RTCPeerConnection): void {
     pc.addEventListener('icegatheringstatechange', () => this.add('gathering ' + pc.iceGatheringState));
-    pc.addEventListener('iceconnectionstatechange', () => this.add('ice ' + pc.iceConnectionState));
+    pc.addEventListener('iceconnectionstatechange', () => {
+      const st = pc.iceConnectionState;
+      this.add('ice ' + st);
+      // While trying, a snapshot every 3 s: which address pairs are tried and whether checks
+      // go out, come in and get answers (the browser drops these records once it gives up).
+      if (st === 'checking' && !this.sampler) {
+        let n = 0;
+        this.sampler = setInterval(() => {
+          if (++n > 8 || pc.iceConnectionState === 'closed') return this.stopSampling();
+          void this.stats(pc, 'at ' + n * 3 + 's ');
+        }, 3000);
+      }
+      if (st === 'connected' || st === 'completed' || st === 'closed') this.stopSampling();
+    });
     pc.addEventListener('connectionstatechange', () => this.add('connection ' + pc.connectionState));
     pc.addEventListener('signalingstatechange', () => this.add('signaling ' + pc.signalingState));
     pc.addEventListener('icecandidate', (e: RTCPeerConnectionIceEvent) => {
@@ -60,8 +83,13 @@ export class ConnLog {
     });
   }
 
-  /** At the end: every address pair tried, whether checks were answered, and the chosen one. */
-  async stats(pc: RTCPeerConnection): Promise<void> {
+  private stopSampling(): void {
+    if (this.sampler) clearInterval(this.sampler);
+    this.sampler = null;
+  }
+
+  /** Every address pair tried, whether checks were sent, received and answered, and the chosen one. */
+  async stats(pc: RTCPeerConnection, label = 'end '): Promise<void> {
     let report: RTCStatsReport;
     try {
       report = await pc.getStats();
@@ -76,20 +104,28 @@ export class ConnLog {
     const cand = (r: StatsLike | undefined) =>
       r ? `${str(r.candidateType)} ${str(r.protocol)} ${str(r.address !== undefined ? r.address : r.ip)}:${str(r.port)}${r.networkType ? ' ' + str(r.networkType) : ''}` : '?';
     for (const r of list) {
-      if (r.type === 'local-candidate' || r.type === 'remote-candidate') this.add(`${r.type === 'local-candidate' ? 'own' : 'other'} candidate ${cand(r)}`);
+      if (r.type !== 'local-candidate' && r.type !== 'remote-candidate') continue;
+      const line = `${r.type === 'local-candidate' ? 'own' : 'other'} candidate ${cand(r)}`;
+      // each candidate once (snapshots repeat them)
+      if (this.seenCandidates.has(line)) continue;
+      this.seenCandidates.add(line);
+      this.add(label + line);
     }
+    let pairs = 0;
     for (const r of list) {
       if (r.type !== 'candidate-pair') continue;
+      pairs++;
       this.add(
-        `pair ${str(r.state)}${r.nominated ? ' nominated' : ''}: ${cand(byId[String(r.localCandidateId)])} -> ${cand(byId[String(r.remoteCandidateId)])}` +
+        `${label}pair ${str(r.state)}${r.nominated ? ' nominated' : ''}: ${cand(byId[String(r.localCandidateId)])} -> ${cand(byId[String(r.remoteCandidateId)])}` +
           ` checks sent ${str(r.requestsSent)} answered ${str(r.responsesReceived)}, got ${str(r.requestsReceived)} answered ${str(r.responsesSent)}` +
           ` bytes ${str(r.bytesSent)}/${str(r.bytesReceived)} rtt ${str(r.currentRoundTripTime)}`,
       );
     }
+    if (pairs === 0) this.add(label + 'no address pairs');
     for (const r of list) {
-      if (r.type === 'transport') this.add(`transport ice ${str(r.iceState)} dtls ${str(r.dtlsState)} chosen ${str(r.selectedCandidatePairId)}`);
+      if (r.type === 'transport') this.add(`${label}transport ice ${str(r.iceState)} role ${str(r.iceRole)} dtls ${str(r.dtlsState)} ufrag ${str(r.iceLocalUsernameFragment)} chosen ${str(r.selectedCandidatePairId)}`);
     }
-    this.add(`states ice ${pc.iceConnectionState} connection ${pc.connectionState} gathering ${pc.iceGatheringState}`);
+    this.add(`${label}states ice ${pc.iceConnectionState} connection ${pc.connectionState} gathering ${pc.iceGatheringState}`);
   }
 
   /** Sends the log to the server; returns the code it is kept under (null when that fails). */

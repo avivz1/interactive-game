@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { JoinResponse, PairResponse } from '../../src/shared/api';
-import { describeCandidate, sdpCandidates } from '../../src/shared/diag';
+import { describeCandidate, sdpCandidates, sdpIce } from '../../src/shared/diag';
 import { DIAG_TTL_SEC } from '../../server/diag';
 import { handle, type Deps } from '../../server/router';
 import { MemoryStore } from '../../server/store';
@@ -72,5 +72,7 @@ describe('connection log lines', () => {
     expect(describeCandidate('a=candidate:2 1 UDP 1686052607 5.6.7.8 4000 typ srflx raddr 192.168.1.5 rport 54321')).toBe('srflx udp 5.6.7.8:4000 from 192.168.1.5');
     expect(describeCandidate('candidate:3 1 udp 2122260223 0a1b2c3d-1111-2222-3333-444455556666.local 50000 typ host')).toBe('host udp 0a1b2c3d-1111-2222-3333-444455556666.local:50000');
     expect(sdpCandidates('v=0\r\na=candidate:1 1 udp 1 10.0.0.2 9 typ host\r\na=mid:0')).toEqual(['host udp 10.0.0.2:9']);
+    expect(sdpIce('v=0\r\na=ice-ufrag:Ab12\r\na=ice-pwd:0123456789abcdefghijklmn\r\na=ice-ufrag:Ab12')).toBe('ufrag Ab12 pwd 24 chars');
+    expect(sdpIce('v=0')).toBe('ufrag none pwd none');
   });
 });
