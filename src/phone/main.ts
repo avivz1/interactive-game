@@ -3,7 +3,7 @@
 // The language chosen here (Hebrew by default) is also sent to the TV.
 
 import type { JoinResponse } from '../shared/api';
-import { ConnLog } from '../shared/diag';
+import { ConnLog, selfTest } from '../shared/diag';
 import { formatCode } from '../shared/api';
 import { h, mount } from '../shared/dom';
 import { HttpError, apiFetch, sleep } from '../shared/http';
@@ -186,10 +186,12 @@ async function start(session: JoinResponse): Promise<void> {
   const log = new ConnLog('phone');
   log.add('camera ' + stream.getVideoTracks().map((tr) => { const st = tr.getSettings(); return `${st.width}x${st.height} ${tr.label}`; }).join(', '));
   const sender = new Sender(log);
+  const selfDone = selfTest(log);
   /** Saves the connection log (before the connection is closed); returns its code. */
   const saveLog = async (why: string): Promise<string | null> => {
     log.add('result ' + why);
     await log.stats(sender.pc);
+    await selfDone;
     return log.upload(session.sid, session.phoneToken);
   };
   const state: Live = { session, sender, stream, video, pose: null, facing: 'environment', timers: [], ended: false, cameraError: null };

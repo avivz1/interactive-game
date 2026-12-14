@@ -3,7 +3,7 @@
 
 import { generate } from 'lean-qr';
 import { formatCode, type PairResponse, type TvPollResponse } from '../shared/api';
-import { ConnLog } from '../shared/diag';
+import { ConnLog, selfTest } from '../shared/diag';
 import { h, mount } from '../shared/dom';
 import { HttpError, apiFetch, sleep } from '../shared/http';
 import { LANGS, applyDocumentLang, emojiText, getLang, onLangChange, setLang, t, type TextKey } from '../shared/i18n';
@@ -258,10 +258,12 @@ async function startPairing(): Promise<void> {
 
   const session = pairing;
   log.add('code ' + session.code);
+  const selfDone = selfTest(log);
   /** Saves the connection log (before the connection is closed); returns the line telling where to find it. */
   const saveLog = async (why: string): Promise<string | undefined> => {
     log.add('result ' + why);
     await log.stats(rx.pc);
+    await selfDone;
     const code = await log.upload(session.sid, session.tvToken);
     return code ? t('tv.log_code', { code: formatCode(code) }) : undefined;
   };

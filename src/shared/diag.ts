@@ -4,6 +4,7 @@
 // failed connection can be understood from both sides.
 
 import { apiFetch } from './http';
+import { RTC_CONFIG, waitForIceGathering } from './rtc';
 
 const MAX_LINES = 380;
 const MAX_LINE = 480;
@@ -135,6 +136,49 @@ export class ConnLog {
       return res.code;
     } catch {
       return null;
+    }
+  }
+}
+
+/**
+ * Self-test: this browser connects to itself over its own network address.
+ * If that fails, the device (its browser or system) blocks local connections
+ * at all; if it works while the two devices can't reach each other, the
+ * traffic is lost between them (the router, or a device refusing others).
+ */
+export async function selfTest(log: ConnLog, timeoutMs = 6000): Promise<void> {
+  const t0 = Date.now();
+  let a: RTCPeerConnection | null = null;
+  let b: RTCPeerConnection | null = null;
+  try {
+    a = new RTCPeerConnection(RTC_CONFIG);
+    b = new RTCPeerConnection(RTC_CONFIG);
+    const ch = a.createDataChannel('self');
+    const opened = new Promise<boolean>((resolve) => {
+      ch.onopen = () => resolve(true);
+      setTimeout(() => resolve(false), timeoutMs);
+    });
+    // whole descriptions with all addresses (no trickling between the two)
+    await a.setLocalDescription(await a.createOffer());
+    await waitForIceGathering(a, 2500);
+    const offer = a.localDescription ? a.localDescription.sdp : '';
+    await b.setRemoteDescription({ type: 'offer', sdp: offer });
+    await b.setLocalDescription(await b.createAnswer());
+    await waitForIceGathering(b, 2500);
+    const answer = b.localDescription ? b.localDescription.sdp : '';
+    await a.setRemoteDescription({ type: 'answer', sdp: answer });
+    const ok = await opened;
+    log.add(`self-test ${ok ? 'ok' : 'FAILED'} in ${Date.now() - t0}ms, own addresses: ${sdpCandidates(offer).join(', ') || 'none'}`);
+    await log.stats(a, 'self ');
+  } catch (err) {
+    log.add('self-test error ' + String(err));
+  } finally {
+    for (const pc of [a, b]) {
+      try {
+        if (pc) pc.close();
+      } catch {
+        // already closed
+      }
     }
   }
 }
