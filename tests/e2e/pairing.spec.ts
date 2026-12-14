@@ -202,6 +202,15 @@ test('both devices save a connection log under the pairing code, and the TV keep
   expect(l.tv!.log.some((x) => /^\+\d+ms end pair succeeded/.test(x))).toBe(true);
 });
 
+test('connection test mode: any device can stand in for the phone, without a camera; both pages show the build', async ({ browser }) => {
+  const tv = await openTv(browser);
+  await expect(tv.getByTestId('build')).toHaveText(/build \w+/);
+  const phone = await pairPhone(browser, tv, '/phone/?test=1');
+  await expect(phone.getByTestId('test-mode')).toBeVisible();
+  await expect(phone.getByTestId('build')).toHaveText(/build \w+/);
+  await expectStreaming(tv);
+});
+
 test('Hebrew by default, and the language chosen on the phone reaches the TV', async ({ browser }) => {
   const tv = await openTv(browser, '/tv/', 'default');
   expect(await tv.evaluate(() => document.documentElement.dir)).toBe('rtl');

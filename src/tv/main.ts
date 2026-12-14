@@ -3,6 +3,7 @@
 
 import { generate } from 'lean-qr';
 import { formatCode, type PairResponse, type TvPollResponse } from '../shared/api';
+import { BUILD } from '../shared/build';
 import { ConnLog, selfTest } from '../shared/diag';
 import { h, mount } from '../shared/dom';
 import { HttpError, apiFetch, sleep } from '../shared/http';
@@ -94,7 +95,7 @@ function checksRow(list: Check[]): HTMLElement {
     ...list.map((c) =>
       h('span', { class: c.ok ? 'check ok' : 'check bad', text: (c.ok ? '✓ ' : '✗ ') + c.label + (c.detail ? ' (' + c.detail + ')' : '') }),
     ),
-    h('div', { class: 'browser', text: browser.name }),
+    h('div', { class: 'browser', testid: 'build', text: browser.name + ' · build ' + BUILD }),
   );
 }
 

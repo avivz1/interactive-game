@@ -3,6 +3,7 @@
 // which address pairs were tried and whether replies came back). Uploaded so a
 // failed connection can be understood from both sides.
 
+import { BUILD } from './build';
 import { apiFetch } from './http';
 import { RTC_CONFIG, waitForIceGathering } from './rtc';
 
@@ -45,7 +46,7 @@ export class ConnLog {
 
   constructor(readonly side: 'tv' | 'phone') {
     const nav = navigator as Navigator & { connection?: { type?: string; effectiveType?: string } };
-    this.add(`${side} ${new Date().toISOString()}`);
+    this.add(`${side} ${new Date().toISOString()} build ${BUILD}`);
     this.add('ua ' + navigator.userAgent);
     if (nav.connection) this.add(`network type ${str(nav.connection.type)} / ${str(nav.connection.effectiveType)}`);
     this.add(`page ${location.host} lang ${navigator.language} screen ${screen.width}x${screen.height}`);

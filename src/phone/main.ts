@@ -3,6 +3,7 @@
 // The language chosen here (Hebrew by default) is also sent to the TV.
 
 import type { JoinResponse } from '../shared/api';
+import { BUILD } from '../shared/build';
 import { ConnLog, selfTest } from '../shared/diag';
 import { formatCode } from '../shared/api';
 import { h, mount } from '../shared/dom';
@@ -17,7 +18,31 @@ import { MediaPipePose, SyntheticPose, syntheticArmsUp, syntheticDancer, synthet
 import { NotLocalError, Sender } from './sender';
 
 const root = document.getElementById('app') as HTMLElement;
-const synthetic = new URLSearchParams(location.search).get('pose') === 'synthetic';
+/** `?test=1`: a connection test without a camera (a moving test picture and a pretend body), so any device can stand in for the phone. */
+const testMode = new URLSearchParams(location.search).get('test') === '1';
+const synthetic = testMode || new URLSearchParams(location.search).get('pose') === 'synthetic';
+
+/** A moving test picture instead of the camera. */
+function testPattern(): MediaStream {
+  const c = document.createElement('canvas');
+  c.width = 640;
+  c.height = 480;
+  const g = c.getContext('2d')!;
+  const t0 = performance.now();
+  setInterval(() => {
+    const s = (performance.now() - t0) / 1000;
+    g.fillStyle = '#1b2a4a';
+    g.fillRect(0, 0, 640, 480);
+    g.fillStyle = '#ffd600';
+    g.beginPath();
+    g.arc(320 + Math.sin(s * 2) * 220, 240, 40, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#fff';
+    g.font = '28px sans-serif';
+    g.fillText('connection test · ' + s.toFixed(1) + ' s', 20, 40);
+  }, 66);
+  return c.captureStream(15);
+}
 const wakeLock = new ScreenWakeLock();
 
 interface Live {
@@ -64,7 +89,18 @@ function langBar(): HTMLElement {
 
 /** Shows a screen; `draw` is called again whenever the language changes. */
 function show(draw: () => (Node | null)[]): void {
-  rerender = () => mount(root, h('main', { class: 'phone' }, langBar(), ...draw().filter((c): c is Node => c !== null)));
+  rerender = () =>
+    mount(
+      root,
+      h(
+        'main',
+        { class: 'phone' },
+        langBar(),
+        testMode ? h('p', { class: 'small', testid: 'test-mode', text: 'Connection test — no camera' }) : null,
+        ...draw().filter((c): c is Node => c !== null),
+        h('p', { class: 'small', testid: 'build', text: 'build ' + BUILD }),
+      ),
+    );
   rerender();
 }
 
@@ -170,7 +206,7 @@ async function start(session: JoinResponse): Promise<void> {
   show(() => [h('h1', { text: t('ph.starting_camera') })]);
   let stream: MediaStream;
   try {
-    stream = await openCamera('environment');
+    stream = testMode ? testPattern() : await openCamera('environment');
   } catch (err) {
     void closeRemote(session);
     showFailure(() => cameraErrorMessage(err));
@@ -184,6 +220,7 @@ async function start(session: JoinResponse): Promise<void> {
   void video.play().catch(() => undefined);
 
   const log = new ConnLog('phone');
+  if (testMode) log.add('test mode: no camera, a test picture');
   log.add('camera ' + stream.getVideoTracks().map((tr) => { const st = tr.getSettings(); return `${st.width}x${st.height} ${tr.label}`; }).join(', '));
   const sender = new Sender(log);
   const selfDone = selfTest(log);
@@ -415,7 +452,7 @@ function showLive(state: Live): void {
     h('p', { text: t('ph.live_body') }),
     state.video,
     h('p', { class: 'small', id: 'track-status', text: trackStatus() }),
-    h('button', { class: 'btn', text: t('ph.switch_camera'), on: { click: () => void flip() } }),
+    testMode ? null : h('button', { class: 'btn', text: t('ph.switch_camera'), on: { click: () => void flip() } }),
     h('button', {
       class: 'btn danger',
       testid: 'stop',
