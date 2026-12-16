@@ -1,7 +1,5 @@
 // Phone side of the WebRTC link: answers the TV's offer and sends the camera.
 
-import type { ConnLog } from '../shared/diag';
-import { sdpCandidates, sdpIce } from '../shared/diag';
 import { RTC_CONFIG, preferH264, waitForIceGathering } from '../shared/rtc';
 import { checkRemoteSdp, stripGlobalIPv6 } from '../shared/sdp';
 
@@ -24,8 +22,7 @@ export class Sender {
   onChannelClose: (() => void) | null = null;
   private transceiver: RTCRtpTransceiver | null = null;
 
-  constructor(private readonly log: ConnLog | null = null) {
-    if (log) log.watch(this.pc);
+  constructor() {
     this.pc.addEventListener('datachannel', (e: RTCDataChannelEvent) => {
       const ch = e.channel;
       if (ch.label === 'pose') {
@@ -42,10 +39,6 @@ export class Sender {
   /** Answers the TV's offer; refuses offers from devices outside the local network. */
   async answer(offer: string): Promise<string> {
     const checked = checkRemoteSdp(offer);
-    if (this.log) {
-      this.log.add('tv offer with: ' + (sdpCandidates(offer).join(', ') || 'no addresses') + ' | ' + sdpIce(offer));
-      this.log.add(checked.ok ? 'kept: ' + (sdpCandidates(checked.sdp).join(', ') || 'none') : 'offer refused: ' + checked.reason);
-    }
     if (!checked.ok) throw new NotLocalError(checked.reason);
     await this.pc.setRemoteDescription({ type: 'offer', sdp: checked.sdp });
     const tr = this.pc.getTransceivers().find((t) => t.receiver.track && t.receiver.track.kind === 'video');
@@ -57,9 +50,7 @@ export class Sender {
     await waitForIceGathering(this.pc, 2500);
     const sdp = this.pc.localDescription ? this.pc.localDescription.sdp : '';
     if (!sdp) throw new Error('Could not create an answer.');
-    const sent = stripGlobalIPv6(sdp);
-    if (this.log) this.log.add('answer sent with: ' + (sdpCandidates(sent).join(', ') || 'no addresses') + ' | ' + sdpIce(sent));
-    return sent;
+    return stripGlobalIPv6(sdp);
   }
 
   /** Starts (or switches) the video sent to the TV. Call only after the LAN check. */

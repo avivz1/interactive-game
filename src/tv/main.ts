@@ -3,8 +3,6 @@
 
 import { generate } from 'lean-qr';
 import { formatCode, type PairResponse, type TvPollResponse } from '../shared/api';
-import { BUILD } from '../shared/build';
-import { ConnLog, selfTest } from '../shared/diag';
 import { h, mount } from '../shared/dom';
 import { HttpError, apiFetch, sleep } from '../shared/http';
 import { LANGS, applyDocumentLang, emojiText, getLang, onLangChange, setLang, t, type TextKey } from '../shared/i18n';
@@ -95,11 +93,11 @@ function checksRow(list: Check[]): HTMLElement {
     ...list.map((c) =>
       h('span', { class: c.ok ? 'check ok' : 'check bad', text: (c.ok ? '✓ ' : '✗ ') + c.label + (c.detail ? ' (' + c.detail + ')' : '') }),
     ),
-    h('div', { class: 'browser', testid: 'build', text: browser.name + ' · build ' + BUILD }),
+    h('div', { class: 'browser', text: browser.name }),
   );
 }
 
-function showMessage(title: string, body: string, opts: { action?: string; onAction?: () => void; details?: boolean; note?: string } = {}): void {
+function showMessage(title: string, body: string, opts: { action?: string; onAction?: () => void; details?: boolean } = {}): void {
   pairingView = null;
   const button = opts.action
     ? h('button', { class: 'btn', testid: 'action', text: opts.action, on: { click: () => opts.onAction && opts.onAction() } })
@@ -109,7 +107,7 @@ function showMessage(title: string, body: string, opts: { action?: string; onAct
     h(
       'div',
       { class: 'screen center' },
-      h('div', { class: 'message' }, h('h1', { text: title }), h('p', { text: body }), opts.note ? h('p', { class: 'small', testid: 'log-code', text: opts.note, attrs: { dir: 'auto' } }) : null, button),
+      h('div', { class: 'message' }, h('h1', { text: title }), h('p', { text: body }), button),
       opts.details ? checksRow(checks) : null,
       opts.details ? h('div', { class: 'ua', text: browser.ua }) : null,
     ),
@@ -163,16 +161,6 @@ function renderPairing(): void {
       { class: 'screen pairing' },
       languageButtons(),
       h('h1', { class: 'title', text: t('tv.title') }),
-      // once the phone joined: only the two pictures, to compare with the phone's
-      view.joined
-        ? h(
-            'div',
-            { class: 'pair-col' },
-            h('p', { class: 'small', text: t('tv.phone_will_show') }),
-            h('div', { class: 'emoji', testid: 'pair-emoji', text: emoji.symbols }),
-            h('div', { class: 'small', testid: 'pair-emoji-names', text: emoji.names }),
-          )
-        : null,
       h(
         'div',
         { class: view.joined ? 'pair-row hidden' : 'pair-row' },
@@ -234,9 +222,8 @@ async function startPairing(): Promise<void> {
   }
   let rx: Receiver;
   let offer: string;
-  const log = new ConnLog('tv');
   try {
-    rx = new Receiver(log);
+    rx = new Receiver();
     receiver = rx;
     offer = await rx.createOffer();
   } catch (err) {
@@ -258,16 +245,6 @@ async function startPairing(): Promise<void> {
   if (!pairing || gen !== generation) return;
 
   const session = pairing;
-  log.add('code ' + session.code);
-  const selfDone = selfTest(log);
-  /** Saves the connection log (before the connection is closed); returns the line telling where to find it. */
-  const saveLog = async (why: string): Promise<string | undefined> => {
-    log.add('result ' + why);
-    await log.stats(rx.pc);
-    await selfDone;
-    const code = await log.upload(session.sid, session.tvToken);
-    return code ? t('tv.log_code', { code: formatCode(code) }) : undefined;
-  };
   const qrUrl = location.origin + '/phone/#k=' + session.key;
   pairingView = { session, qrUrl, statusKey: 'tv.waiting', joined: false };
   renderPairing();
@@ -288,12 +265,10 @@ async function startPairing(): Promise<void> {
         phoneJoined = true;
         // Give the adult time to confirm and allow the camera; OK abandons a stuck phone.
         deadline = Math.max(deadline, Date.now() + PHONE_SETUP_GRACE_MS);
-        log.add('phone joined');
-        if (pairingView) {
-          pairingView.joined = true;
-          pairingView.statusKey = 'tv.phone_found';
-          renderPairing();
-        }
+        if (pairingView) pairingView.joined = true;
+        const row = root.querySelector('.pair-row');
+        if (row) row.className = 'pair-row hidden';
+        setStatus('tv.phone_found');
         onOk = () => void startPairing();
       }
       if (res.state === 'answered' && res.answer) answer = res.answer;
@@ -305,15 +280,13 @@ async function startPairing(): Promise<void> {
     }
   }
   if (answer === null) {
-    const note = phoneJoined ? await saveLog('no answer from the phone') : undefined;
-    if (gen !== generation) return;
     // Tell the server we gave up so a late phone gets a clear "expired" error.
     void apiFetch('/api/session/' + session.sid, { method: 'DELETE', token: session.tvToken, timeoutMs: 4000 }).catch(
       () => undefined,
     );
     cleanup();
     if (phoneJoined) {
-      showMessage(t('tv.not_connected_title'), t('tv.not_connected_body'), { action: t('btn.new_code'), onAction: startPairing, note });
+      showMessage(t('tv.not_connected_title'), t('tv.not_connected_body'), { action: t('btn.new_code'), onAction: startPairing });
     } else {
       showMessage(t('tv.expired_title'), t('tv.expired_body'), { action: t('btn.new_code'), onAction: startPairing });
     }
@@ -322,23 +295,18 @@ async function startPairing(): Promise<void> {
 
   onOk = null;
   setStatus('tv.connecting');
-  log.add('answer received');
   try {
     await rx.acceptAnswer(answer);
   } catch (err) {
-    const note = await saveLog('answer refused');
-    if (gen !== generation) return;
     cleanup();
-    showMessage(t('tv.cannot_connect'), (err as Error).message, { action: t('btn.try_again'), onAction: startPairing, note });
+    showMessage(t('tv.cannot_connect'), (err as Error).message, { action: t('btn.try_again'), onAction: startPairing });
     return;
   }
   const connected = await waitForConnected(rx.pc, 20000);
   if (gen !== generation) return;
   if (!connected) {
-    const note = await saveLog('no connection within 20 s');
-    if (gen !== generation) return;
     cleanup();
-    showMessage(t('tv.no_route_title'), t('tv.no_route_body'), { action: t('btn.try_again'), onAction: startPairing, note });
+    showMessage(t('tv.no_route_title'), t('tv.no_route_body'), { action: t('btn.try_again'), onAction: startPairing });
     return;
   }
 
@@ -357,14 +325,10 @@ async function startPairing(): Promise<void> {
   }
   if (gen !== generation) return;
   if (lan === false) {
-    const note = await saveLog('not a local-network route' + route);
-    if (gen !== generation) return;
     cleanup();
-    showMessage(t('tv.not_lan_title'), t('tv.not_lan_body') + route, { action: t('btn.try_again'), onAction: startPairing, note });
+    showMessage(t('tv.not_lan_title'), t('tv.not_lan_body') + route, { action: t('btn.try_again'), onAction: startPairing });
     return;
   }
-  // connected: keep a log of the good case too (for comparing)
-  void saveLog('connected' + route);
 
   onOk = null;
   pairingView = null;

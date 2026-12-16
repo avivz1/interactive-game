@@ -176,41 +176,6 @@ test('menu: when the games do not all fit, a quick sweep of the hand flips the p
   expect(await debugValue(tv, 'scene')).toBe('menu');
 });
 
-test('both devices save a connection log under the pairing code, and the TV keeps showing the pictures', async ({ browser }) => {
-  const tv = await openTv(browser);
-  const code = (await tv.getByTestId('pair-code').textContent())!.replace(/\D/g, '');
-  const pictures = await tv.getByTestId('pair-emoji-names').textContent();
-  await pairPhone(browser, tv);
-  // after the phone joined, the TV still shows the two pictures to compare
-  await expect(tv.getByTestId('pair-emoji-names')).toHaveText(pictures!);
-  await expectStreaming(tv);
-  const logs = async () => {
-    const res = await tv.request.get('/api/diag/' + code);
-    return res.ok() ? ((await res.json()) as { tv: { log: string[] } | null; phone: { log: string[] } | null }) : null;
-  };
-  await expect.poll(async () => {
-    const l = await logs();
-    return !!l && !!l.tv && !!l.phone && l.tv.log.some((x) => x.includes('result connected')) && l.phone.log.some((x) => x.includes('result connected'));
-  }, { timeout: 15_000 }).toBe(true);
-  const l = (await logs())!;
-  // the log tells how they connected: addresses on both sides and the address pairs tried
-  expect(l.tv!.log.some((x) => x.includes('offer sent with'))).toBe(true);
-  expect(l.phone!.log.some((x) => x.includes('answer sent with'))).toBe(true);
-  // each device also checked it can connect to itself
-  expect(l.tv!.log.some((x) => x.includes('self-test ok'))).toBe(true);
-  expect(l.phone!.log.some((x) => x.includes('self-test ok'))).toBe(true);
-  expect(l.tv!.log.some((x) => /^\+\d+ms end pair succeeded/.test(x))).toBe(true);
-});
-
-test('connection test mode: any device can stand in for the phone, without a camera; both pages show the build', async ({ browser }) => {
-  const tv = await openTv(browser);
-  await expect(tv.getByTestId('build')).toHaveText(/build \w+/);
-  const phone = await pairPhone(browser, tv, '/phone/?test=1');
-  await expect(phone.getByTestId('test-mode')).toBeVisible();
-  await expect(phone.getByTestId('build')).toHaveText(/build \w+/);
-  await expectStreaming(tv);
-});
-
 test('Hebrew by default, and the language chosen on the phone reaches the TV', async ({ browser }) => {
   const tv = await openTv(browser, '/tv/', 'default');
   expect(await tv.evaluate(() => document.documentElement.dir)).toBe('rtl');

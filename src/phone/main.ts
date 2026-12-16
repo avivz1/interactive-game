@@ -3,9 +3,6 @@
 // The language chosen here (Hebrew by default) is also sent to the TV.
 
 import type { JoinResponse } from '../shared/api';
-import { BUILD } from '../shared/build';
-import { ConnLog, selfTest } from '../shared/diag';
-import { formatCode } from '../shared/api';
 import { h, mount } from '../shared/dom';
 import { HttpError, apiFetch, sleep } from '../shared/http';
 import { LANGS, apiErrorText, applyDocumentLang, emojiText, getLang, onLangChange, setLang, t } from '../shared/i18n';
@@ -18,31 +15,7 @@ import { MediaPipePose, SyntheticPose, syntheticArmsUp, syntheticDancer, synthet
 import { NotLocalError, Sender } from './sender';
 
 const root = document.getElementById('app') as HTMLElement;
-/** `?test=1`: a connection test without a camera (a moving test picture and a pretend body), so any device can stand in for the phone. */
-const testMode = new URLSearchParams(location.search).get('test') === '1';
-const synthetic = testMode || new URLSearchParams(location.search).get('pose') === 'synthetic';
-
-/** A moving test picture instead of the camera. */
-function testPattern(): MediaStream {
-  const c = document.createElement('canvas');
-  c.width = 640;
-  c.height = 480;
-  const g = c.getContext('2d')!;
-  const t0 = performance.now();
-  setInterval(() => {
-    const s = (performance.now() - t0) / 1000;
-    g.fillStyle = '#1b2a4a';
-    g.fillRect(0, 0, 640, 480);
-    g.fillStyle = '#ffd600';
-    g.beginPath();
-    g.arc(320 + Math.sin(s * 2) * 220, 240, 40, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#fff';
-    g.font = '28px sans-serif';
-    g.fillText('connection test · ' + s.toFixed(1) + ' s', 20, 40);
-  }, 66);
-  return c.captureStream(15);
-}
+const synthetic = new URLSearchParams(location.search).get('pose') === 'synthetic';
 const wakeLock = new ScreenWakeLock();
 
 interface Live {
@@ -89,18 +62,7 @@ function langBar(): HTMLElement {
 
 /** Shows a screen; `draw` is called again whenever the language changes. */
 function show(draw: () => (Node | null)[]): void {
-  rerender = () =>
-    mount(
-      root,
-      h(
-        'main',
-        { class: 'phone' },
-        langBar(),
-        testMode ? h('p', { class: 'small', testid: 'test-mode', text: 'Connection test — no camera' }) : null,
-        ...draw().filter((c): c is Node => c !== null),
-        h('p', { class: 'small', testid: 'build', text: 'build ' + BUILD }),
-      ),
-    );
+  rerender = () => mount(root, h('main', { class: 'phone' }, langBar(), ...draw().filter((c): c is Node => c !== null)));
   rerender();
 }
 
@@ -183,11 +145,10 @@ async function closeRemote(session: JoinResponse): Promise<void> {
   }
 }
 
-function showFailure(message: () => string, logCode: string | null = null): void {
+function showFailure(message: () => string): void {
   show(() => [
     h('h1', { text: t('ph.not_connected') }),
     h('p', { class: 'error', testid: 'error', text: message() }),
-    logCode ? h('p', { class: 'small', testid: 'log-code', text: t('ph.log_code', { code: formatCode(logCode) }), attrs: { dir: 'auto' } }) : null,
     h('button', { class: 'btn primary', text: t('btn.try_again'), on: { click: () => location.replace('/phone/') } }),
   ]);
 }
@@ -206,7 +167,7 @@ async function start(session: JoinResponse): Promise<void> {
   show(() => [h('h1', { text: t('ph.starting_camera') })]);
   let stream: MediaStream;
   try {
-    stream = testMode ? testPattern() : await openCamera('environment');
+    stream = await openCamera('environment');
   } catch (err) {
     void closeRemote(session);
     showFailure(() => cameraErrorMessage(err));
@@ -219,18 +180,7 @@ async function start(session: JoinResponse): Promise<void> {
   video.srcObject = stream;
   void video.play().catch(() => undefined);
 
-  const log = new ConnLog('phone');
-  if (testMode) log.add('test mode: no camera, a test picture');
-  log.add('camera ' + stream.getVideoTracks().map((tr) => { const st = tr.getSettings(); return `${st.width}x${st.height} ${tr.label}`; }).join(', '));
-  const sender = new Sender(log);
-  const selfDone = selfTest(log);
-  /** Saves the connection log (before the connection is closed); returns its code. */
-  const saveLog = async (why: string): Promise<string | null> => {
-    log.add('result ' + why);
-    await log.stats(sender.pc);
-    await selfDone;
-    return log.upload(session.sid, session.phoneToken);
-  };
+  const sender = new Sender();
   const state: Live = { session, sender, stream, video, pose: null, facing: 'environment', timers: [], ended: false, cameraError: null };
   live = state;
 
@@ -238,10 +188,8 @@ async function start(session: JoinResponse): Promise<void> {
     const answer = await sender.answer(session.offer);
     await apiFetch('/api/session/' + session.sid + '/answer', { method: 'POST', body: { answer }, token: session.phoneToken });
   } catch (err) {
-    log.add('error ' + errorText(err));
-    const code = await saveLog('could not answer');
     stopLive(false);
-    showFailure(() => errorText(err), code);
+    showFailure(() => errorText(err));
     return;
   }
 
@@ -249,10 +197,8 @@ async function start(session: JoinResponse): Promise<void> {
   const connected = await waitForConnected(sender.pc, 20000);
   if (live !== state) return;
   if (!connected) {
-    const code = await saveLog('no connection within 20 s');
-    if (live !== state) return;
     stopLive(false);
-    showFailure(() => t('ph.no_route'), code);
+    showFailure(() => t('ph.no_route'));
     return;
   }
 
@@ -270,14 +216,10 @@ async function start(session: JoinResponse): Promise<void> {
   }
   if (live !== state) return;
   if (lan !== true) {
-    const code = await saveLog('not a local-network route (' + route + ')');
-    if (live !== state) return;
     stopLive(true);
-    showFailure(() => t('ph.not_lan') + ' (' + route + ')', code);
+    showFailure(() => t('ph.not_lan') + ' (' + route + ')');
     return;
   }
-  // connected: keep a log of the good case too (for comparing)
-  void saveLog('connected (' + route + ')');
 
   try {
     await sender.setTrack(stream.getVideoTracks()[0]);
@@ -452,7 +394,7 @@ function showLive(state: Live): void {
     h('p', { text: t('ph.live_body') }),
     state.video,
     h('p', { class: 'small', id: 'track-status', text: trackStatus() }),
-    testMode ? null : h('button', { class: 'btn', text: t('ph.switch_camera'), on: { click: () => void flip() } }),
+    h('button', { class: 'btn', text: t('ph.switch_camera'), on: { click: () => void flip() } }),
     h('button', {
       class: 'btn danger',
       testid: 'stop',

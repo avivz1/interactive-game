@@ -23,8 +23,6 @@ export default defineConfig({
       use: {
         browserName: 'chromium',
         launchOptions: {
-          // a Chromium installed elsewhere (e.g. a cloud dev box with another Playwright version)
-          executablePath: process.env.PW_CHROMIUM_PATH || undefined,
           args: [
             '--use-fake-ui-for-media-stream',
             '--use-fake-device-for-media-stream',
