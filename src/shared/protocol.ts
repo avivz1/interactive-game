@@ -80,6 +80,8 @@ export type CtlMessage =
   | { t: 'pong'; id: number; tv: number; ph: number }
   | { t: 'stats'; fps: number; inferMs: number; model?: 'lite' | 'full' }
   | { t: 'lang'; lang: 'he' | 'ar' | 'en' }
+  /** TV -> phone: the scene now on screen (the phone picks the game's background by it). */
+  | { t: 'scene'; scene: string }
   | { t: 'bye' };
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && isFinite(v);
@@ -111,6 +113,8 @@ export function parseCtl(raw: unknown): CtlMessage | null {
     }
     case 'lang':
       return m.lang === 'he' || m.lang === 'ar' || m.lang === 'en' ? { t: 'lang', lang: m.lang } : null;
+    case 'scene':
+      return typeof m.scene === 'string' && /^[a-z-]{1,40}$/.test(m.scene) ? { t: 'scene', scene: m.scene } : null;
     case 'bye':
       return { t: 'bye' };
     default:

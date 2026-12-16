@@ -113,6 +113,7 @@ export class Stage {
     if (this.scene && this.scene.exit) this.scene.exit();
     this.scene = scene;
     if (scene.enter) scene.enter();
+    this.session.setScene(scene.name);
     this.debug({ scene: scene.name });
   }
 

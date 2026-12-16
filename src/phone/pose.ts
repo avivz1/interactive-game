@@ -40,7 +40,14 @@ export function nextModel(current: PoseModel, avgMs: number, fullDroppedAt: numb
 
 export type PoseModel = keyof typeof MODEL_URLS;
 
-export type PoseHandler = (landmarks: Landmark[] | null, captureTime: number) => void;
+/** The child's silhouette for one frame: 0 (background) to 1 (person), row by row. */
+export interface MaskFrame {
+  data: Float32Array;
+  width: number;
+  height: number;
+}
+
+export type PoseHandler = (landmarks: Landmark[] | null, captureTime: number, mask: MaskFrame | null) => void;
 
 export interface PoseSource {
   readonly name: 'mediapipe' | 'synthetic';
@@ -51,6 +58,8 @@ export interface PoseSource {
   readonly fps: number;
   readonly inferMs: number;
   readonly model: PoseModel;
+  /** Set true to receive the child's silhouette with each pose (costs a little time per frame). */
+  wantMask: boolean;
 }
 
 type FrameMeta = { captureTime?: number };
@@ -97,6 +106,7 @@ export class MediaPipePose implements PoseSource {
   private rate = new RateMeter();
   private avgInfer = 0;
   delegate: 'GPU' | 'CPU' = 'GPU';
+  wantMask = false;
 
   get fps(): number {
     return this.rate.value;
@@ -118,6 +128,8 @@ export class MediaPipePose implements PoseSource {
       minPoseDetectionConfidence: MIN_CONFIDENCE,
       minPosePresenceConfidence: MIN_CONFIDENCE,
       minTrackingConfidence: MIN_CONFIDENCE,
+      // the silhouette lets the phone put the game's background behind the child
+      outputSegmentationMasks: true,
     });
   }
 
@@ -192,19 +204,26 @@ export class MediaPipePose implements PoseSource {
     const ts = Math.max(this.lastTs + 1, start);
     this.lastTs = ts;
     let landmarks: Landmark[] | null = null;
+    let mask: MaskFrame | null = null;
     try {
       const res = this.landmarker.detectForVideo(video, ts);
       const first = res.landmarks[0];
       if (first && first.length === POSE_LANDMARK_COUNT) {
         landmarks = first.map((p) => ({ x: p.x, y: p.y, visibility: p.visibility }));
       }
+      const m = res.segmentationMasks && res.segmentationMasks[0];
+      if (this.wantMask && landmarks && m) {
+        // copy: the mask's memory is freed below
+        mask = { data: new Float32Array(m.getAsFloat32Array()), width: m.width, height: m.height };
+      }
+      if (typeof res.close === 'function') res.close();
     } catch {
       return;
     }
     const took = performance.now() - start;
     this.avgInfer = this.avgInfer === 0 ? took : this.avgInfer * 0.9 + took * 0.1;
     this.rate.tick();
-    this.onPose(landmarks, captureTime);
+    this.onPose(landmarks, captureTime, mask);
     this.maybeSwitch();
   }
 
@@ -382,6 +401,7 @@ export class SyntheticPose implements PoseSource {
   readonly name = 'synthetic' as const;
   readonly inferMs = 0;
   readonly model: PoseModel = 'lite';
+  wantMask = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private rate = new RateMeter();
 
@@ -398,7 +418,7 @@ export class SyntheticPose implements PoseSource {
     this.timer = setInterval(() => {
       this.rate.tick();
       const now = performance.now();
-      onPose(this.figure((now - t0) / 1000), now);
+      onPose(this.figure((now - t0) / 1000), now, null);
     }, 33);
   }
 

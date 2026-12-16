@@ -97,6 +97,7 @@ export class LiveSession {
   private statsTimer: ReturnType<typeof setInterval>;
   private pingId = 0;
   private disposed = false;
+  private scene = '';
   private readonly onIce: () => void;
 
   constructor(rx: Receiver, lan: boolean | null) {
@@ -157,7 +158,11 @@ export class LiveSession {
         this.stats.phoneFps = msg.fps;
         this.stats.phoneInferMs = msg.inferMs;
         if (msg.model) this.stats.phoneModel = msg.model;
-      } else if (msg.t === 'hello') this.stats.phoneSource = msg.source;
+      } else if (msg.t === 'hello') {
+        this.stats.phoneSource = msg.source;
+        // a phone that (re)starts its camera needs to know which game's background to draw
+        if (this.scene) rx.sendCtl({ t: 'scene', scene: this.scene });
+      }
       else if (msg.t === 'lang') setLang(msg.lang);
       else if (msg.t === 'bye') {
         rx.byeSeen = true;
@@ -216,6 +221,12 @@ export class LiveSession {
     const t = now - (this.estimateMs + this.userOffset);
     const landmarks = this.smoother.update(this.timeline.sampleAt(t), t);
     return { landmarks, body: buildBody(landmarks, rect, true) };
+  }
+
+  /** Tells the phone which scene is on screen (it draws that game's background behind the child). */
+  setScene(name: string): void {
+    this.scene = name;
+    if (!this.disposed) this.rx.sendCtl({ t: 'scene', scene: name });
   }
 
   get syncOffset(): number {

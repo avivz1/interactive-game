@@ -11,6 +11,8 @@ import { checkLan, waitForConnected, type SelectedPair } from '../shared/rtc';
 import { viewHint } from '../games/fit';
 import { ScreenWakeLock, cameraErrorMessage, openCamera, type Facing } from './camera';
 import type { Landmark } from '../shared/landmarks';
+import { BACKDROPS } from './backdrops';
+import { Compositor, canComposite } from './compositor';
 import { MediaPipePose, SyntheticPose, syntheticArmsUp, syntheticDancer, syntheticDrawer, syntheticStill, syntheticSweeper, syntheticSwiper, type PoseSource } from './pose';
 import { NotLocalError, Sender } from './sender';
 
@@ -29,6 +31,13 @@ interface Live {
   ended: boolean;
   /** The last camera failure (shown instead of the tracking hints until a camera opens again). */
   cameraError: string | null;
+  /** Draws the game's background behind the child (null: this phone can't). */
+  compositor: Compositor | null;
+  /** The scene on the TV, and whether its background is being sent now. */
+  scene: string;
+  composing: boolean;
+  /** Set when the phone was too slow for backgrounds: plain camera for the rest of the session. */
+  composeOff: boolean;
 }
 
 let live: Live | null = null;
@@ -181,7 +190,7 @@ async function start(session: JoinResponse): Promise<void> {
   void video.play().catch(() => undefined);
 
   const sender = new Sender();
-  const state: Live = { session, sender, stream, video, pose: null, facing: 'environment', timers: [], ended: false, cameraError: null };
+  const state: Live = { session, sender, stream, video, pose: null, facing: 'environment', timers: [], ended: false, cameraError: null, compositor: null, scene: '', composing: false, composeOff: false };
   live = state;
 
   try {
@@ -235,6 +244,10 @@ async function start(session: JoinResponse): Promise<void> {
   sender.onCtlMessage = (data) => {
     const msg = parseCtl(data);
     if (msg && msg.t === 'ping') sender.sendCtl({ t: 'pong', id: msg.id, tv: msg.tv, ph: performance.now() });
+    else if (msg && msg.t === 'scene') {
+      state.scene = msg.scene;
+      void applyScene(state);
+    }
   };
   sender.onChannelClose = () => {
     if (live === state && !state.ended) {
@@ -261,6 +274,26 @@ async function start(session: JoinResponse): Promise<void> {
   sendHello(state);
   sender.sendCtl({ t: 'lang', lang: getLang() });
   await startTracking(state);
+}
+
+/** The track to send now: the composed picture during a game with a background, else the camera. */
+function outgoingTrack(state: Live): MediaStreamTrack {
+  return state.composing && state.compositor ? state.compositor.track : state.stream.getVideoTracks()[0];
+}
+
+/** Starts or stops the game background for the scene now on the TV. */
+async function applyScene(state: Live): Promise<void> {
+  const make = BACKDROPS[state.scene];
+  const want = !!make && !!state.compositor && !state.composeOff && !synthetic;
+  if (state.compositor) state.compositor.setBackdrop(want && make ? make() : null);
+  if (state.pose) state.pose.wantMask = want;
+  if (want === state.composing) return;
+  state.composing = want;
+  try {
+    await state.sender.setTrack(outgoingTrack(state));
+  } catch {
+    // keep whatever is being sent
+  }
 }
 
 function describePair(pair: SelectedPair): string {
@@ -295,17 +328,25 @@ async function startTracking(state: Live): Promise<void> {
   const figure = act ? figures[act] : undefined;
   const pose: PoseSource = synthetic ? new SyntheticPose(figure) : new MediaPipePose();
   state.pose = pose;
+  if (!synthetic && canComposite()) {
+    try {
+      state.compositor = new Compositor();
+    } catch {
+      state.compositor = null;
+    }
+  }
   let seq = 0;
   // what the camera sees, for the set-up hint (nobody there, head or hands cut off)
   let lastPose: Landmark[] | null = null;
   let lastBodyAt = 0;
   try {
     setTrackStatus(() => t('ph.loading_tracking'));
-    await pose.start(state.video, (landmarks, captureTime) => {
+    await pose.start(state.video, (landmarks, captureTime, mask) => {
       if (landmarks) {
         lastPose = landmarks;
         lastBodyAt = performance.now();
       }
+      if (state.composing && state.compositor) state.compositor.render(state.video, mask);
       const ch = state.sender.pose;
       if (!ch || ch.readyState !== 'open' || ch.bufferedAmount > 8192) return;
       ch.send(encodePose(seq++, captureTime, landmarks));
@@ -318,9 +359,18 @@ async function startTracking(state: Live): Promise<void> {
     pose.stop();
     return;
   }
+  // the TV may have told us its scene while tracking was loading
+  void applyScene(state);
+  let slowChecks = 0;
   state.timers.push(
     setInterval(() => {
       state.sender.sendCtl({ t: 'stats', fps: pose.fps, inferMs: pose.inferMs, model: pose.model });
+      // too slow for backgrounds (3 checks in a row): send the plain camera from now on
+      slowChecks = state.composing && pose.fps > 0 && pose.fps < MIN_COMPOSE_FPS ? slowChecks + 1 : 0;
+      if (slowChecks >= 3) {
+        state.composeOff = true;
+        void applyScene(state);
+      }
       const fps = pose.fps.toFixed(0);
       const ms = pose.inferMs ? ' · ' + pose.inferMs.toFixed(0) + ' ms' : '';
       if (state.cameraError) {
@@ -340,6 +390,9 @@ async function startTracking(state: Live): Promise<void> {
   );
 }
 
+/** Below this many frames per second, the game backgrounds are turned off for the session. */
+const MIN_COMPOSE_FPS = 12;
+
 const stopStream = (s: MediaStream) => s.getTracks().forEach((t) => t.stop());
 
 /** Replaces the camera; returns false (and releases `next`) if the session ended meanwhile. */
@@ -349,7 +402,7 @@ async function useStream(state: Live, next: MediaStream, facing: Facing): Promis
     return false;
   }
   try {
-    await state.sender.setTrack(next.getVideoTracks()[0]);
+    await state.sender.setTrack(state.composing && state.compositor ? state.compositor.track : next.getVideoTracks()[0]);
   } catch (err) {
     stopStream(next);
     throw err;
@@ -423,6 +476,7 @@ function stopLive(notifyTv: boolean): void {
   if (notifyTv) state.sender.sendCtl({ t: 'bye' });
   state.timers.forEach((t) => clearInterval(t));
   if (state.pose) state.pose.stop();
+  if (state.compositor) state.compositor.stop();
   stopStream(state.stream);
   state.video.srcObject = null;
   // Give the 'bye' message a moment to leave before closing.
