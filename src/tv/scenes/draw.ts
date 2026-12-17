@@ -94,6 +94,7 @@ function again(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): 
 
 export class DrawScene implements Scene {
   readonly name = 'draw-alive';
+  readonly leaveButton = true;
   private phase: Phase = 'draw';
   private readonly sheet = new Sheet();
   private readonly effects = new Effects();
@@ -193,6 +194,11 @@ export class DrawScene implements Scene {
     this.enoughAt = -1;
     this.stage.sound.pop();
     this.stage.debug({ ink: 0 });
+  }
+
+  /** The X stays off the board (a hand on it would draw) while drawing. */
+  leaveAvoid(): Box | null {
+    return this.phase === 'draw' ? this.board : null;
   }
 
   /** Board and buttons around the child; they follow the child until the first line. */
@@ -542,8 +548,12 @@ export class DrawScene implements Scene {
     const s = body.shoulderWidth;
     panel(ctx, b.x, b.y, b.w, b.h, Math.min(b.w, b.h) * 0.06, 'rgba(255, 255, 255, 0.10)');
     ctx.save();
+    // dark under the white dashes: the board shows on the white paper background and on a camera picture
+    ctx.strokeStyle = 'rgba(43, 34, 80, 0.85)';
+    ctx.lineWidth = Math.max(5, s * 0.05);
+    ctx.strokeRect(b.x, b.y, b.w, b.h);
     if (typeof ctx.setLineDash === 'function') ctx.setLineDash([s * 0.12, s * 0.1]);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
     ctx.lineWidth = Math.max(3, s * 0.03);
     ctx.strokeRect(b.x, b.y, b.w, b.h);
     ctx.restore();

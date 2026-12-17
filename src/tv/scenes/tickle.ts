@@ -17,6 +17,7 @@ const RESULTS_SEC = 8;
 
 export class TickleScene implements Scene {
   readonly name = 'tickle-pop';
+  readonly leaveButton = true;
   private game: TicklePop;
   private effects = new Effects();
   private awayFor = 0;

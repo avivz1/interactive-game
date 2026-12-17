@@ -13,7 +13,7 @@ import { ScreenWakeLock, cameraErrorMessage, openCamera, type Facing } from './c
 import type { Landmark } from '../shared/landmarks';
 import { BACKDROPS } from './backdrops';
 import { Compositor, canComposite } from './compositor';
-import { MediaPipePose, SyntheticPose, syntheticArmsUp, syntheticDancer, syntheticDrawer, syntheticStill, syntheticSweeper, syntheticSwiper, type PoseSource } from './pose';
+import { MediaPipePose, SyntheticPose, syntheticArmsUp, syntheticDancer, syntheticDrawer, syntheticLeaver, syntheticStill, syntheticSweeper, syntheticSwiper, type PoseSource } from './pose';
 import { NotLocalError, Sender } from './sender';
 
 const root = document.getElementById('app') as HTMLElement;
@@ -324,7 +324,7 @@ function setTrackStatus(text: () => string): void {
 
 async function startTracking(state: Live): Promise<void> {
   const act = new URLSearchParams(location.search).get('act');
-  const figures: Record<string, (tSec: number) => Landmark[]> = { draw: syntheticDrawer, still: syntheticStill, dance: syntheticDancer, armsup: syntheticArmsUp, sweep: syntheticSweeper, swipe: syntheticSwiper };
+  const figures: Record<string, (tSec: number) => Landmark[]> = { draw: syntheticDrawer, still: syntheticStill, dance: syntheticDancer, armsup: syntheticArmsUp, leave: syntheticLeaver, sweep: syntheticSweeper, swipe: syntheticSwiper };
   const figure = act ? figures[act] : undefined;
   const pose: PoseSource = synthetic ? new SyntheticPose(figure) : new MediaPipePose();
   state.pose = pose;
@@ -362,43 +362,8 @@ async function startTracking(state: Live): Promise<void> {
   // the TV may have told us its scene while tracking was loading
   void applyScene(state);
   let slowChecks = 0;
-  // TEMPORARY: background cut-out log, uploaded every 10 s, read with the pairing code
-  const logLines: string[] = [];
-  let logTicks = 0;
-  let logCode = '';
-  const logT0 = performance.now();
   state.timers.push(
     setInterval(() => {
-      if (!synthetic && pose instanceof MediaPipePose) {
-        const c = state.compositor;
-        logLines.push(
-          [
-            ((performance.now() - logT0) / 1000).toFixed(0) + 's',
-            'scene ' + (state.scene || '-'),
-            'composing ' + state.composing + (state.composeOff ? ' OFF(slow)' : ''),
-            pose.delegate + ' ' + pose.model + ' fps ' + pose.fps.toFixed(1) + ' infer ' + pose.inferMs.toFixed(0) + 'ms',
-            'pose ' + JSON.stringify(pose.debug),
-            c ? 'draw plain ' + c.debug.plain + ' composed ' + c.debug.composed : 'no compositor',
-            c ? 'mask ' + (c.debug.mask || 'none') : '',
-            c && state.composing ? c.debugPicture(state.video) : '',
-          ]
-            .filter(Boolean)
-            .join(' | '),
-        );
-        if (logLines.length > 300) logLines.splice(0, logLines.length - 300);
-        if (logTicks++ % 5 === 0) {
-          void apiFetch<{ code: string }>('/api/diag/' + state.session.sid, {
-            method: 'POST',
-            body: { log: logLines.slice() },
-            token: state.session.phoneToken,
-            timeoutMs: 8000,
-          })
-            .then((r) => {
-              logCode = r.code;
-            })
-            .catch(() => undefined);
-        }
-      }
       state.sender.sendCtl({ t: 'stats', fps: pose.fps, inferMs: pose.inferMs, model: pose.model });
       // too slow for backgrounds (3 checks in a row): send the plain camera from now on
       slowChecks = state.composing && pose.fps > 0 && pose.fps < MIN_COMPOSE_FPS ? slowChecks + 1 : 0;
@@ -419,7 +384,6 @@ async function startTracking(state: Live): Promise<void> {
         const lines = [t('ph.tracking', { fps }) + ms + ' · ' + pose.model];
         if (hint) lines.unshift(t(hint === 'no-one' ? 'ph.no_one' : hint === 'rotated' ? 'ph.rotated' : 'ph.cut'));
         if (upright) lines.push(t('ph.sideways'));
-        if (logCode) lines.push('log ' + logCode);
         return lines.join(' · ');
       });
     }, 2000),

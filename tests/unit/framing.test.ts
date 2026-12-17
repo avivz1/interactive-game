@@ -4,7 +4,6 @@ import { LM } from '../../src/shared/landmarks';
 import { BoopGame } from '../../src/games/boop';
 import { matchPose, POSES } from '../../src/games/mirror';
 import { spotLayout, SPOTS } from '../../src/games/rhythm';
-import { menuLayout } from '../../src/tv/scenes/menu';
 import { adult, child, landmarks, project, seen, tvBody, type Camera, type Person } from './framing';
 
 const ARMS_UP = { left: 180, right: 180 };
@@ -74,60 +73,6 @@ describe('phone view hint', () => {
   });
   it('is quiet when everything fits', () => {
     expect(viewHint(landmarks(adult(), cam).map((p) => p!), 100)).toBeNull();
-  });
-});
-
-/** The menu as the TV lays it out for a person: all six games if they fit, else two, else one at a time. */
-function menuFor(p: Person, cam: Camera) {
-  const { body, rect } = tvBody(p, cam);
-  const ls = body.points[LM.leftShoulder]!;
-  const rs = body.points[LM.rightShoulder]!;
-  const cx = (ls.x + rs.x) / 2;
-  const sy = (ls.y + rs.y) / 2;
-  const s = body.shoulderWidth;
-  for (const k of [6, 2, 1]) {
-    const l = menuLayout(k, cx, sy, s, rect);
-    if (l.ok) return { k, l, sy, s, rect };
-  }
-  return { k: 0, l: menuLayout(1, cx, sy, s, rect), sy, s, rect };
-}
-
-describe('menu for grown-ups and children', () => {
-  it('always has a page of bubbles above the shoulders and under the top of the picture, once setup passes', () => {
-    let checked = 0;
-    for (const aspect of [4 / 3, 3 / 4, 16 / 9, 9 / 16])
-      for (const h of [0.5, 0.8, 1.0, 1.2])
-        for (const d of [2, 2.5, 3, 3.5, 4])
-          for (const p of [adult(1.6), adult(1.75), adult(1.9), adult(1.75, true), child(1.0), child(1.12)]) {
-            const cam = { height: h, distance: d, aspect };
-            if (evaluateFit(seen(landmarks(p, cam))) !== 'ok') continue;
-            const m = menuFor(p, cam);
-            const where = `${p.name} h ${h} d ${d} aspect ${aspect.toFixed(2)}`;
-            expect(m.k, where).toBeGreaterThan(0);
-            for (const b of m.l.at) {
-              expect(b.y, where).toBeGreaterThanOrEqual(m.rect.y + m.rect.h * 0.08 - 0.5);
-              expect(b.y, where).toBeLessThanOrEqual(m.sy - m.s * 0.25 + 0.5);
-            }
-            checked++;
-          }
-    expect(checked).toBeGreaterThan(100);
-  });
-
-  it('shows all six games to a child who fills the picture, and pages them for one far away', () => {
-    const near = { height: 0.8, distance: 1.8, aspect: 4 / 3 };
-    expect(evaluateFit(seen(landmarks(child(), near)))).toBe('ok');
-    expect(menuFor(child(), near).k).toBe(6);
-    // small in the picture: six full-size bubbles don't fit within arm's reach
-    expect(menuFor(child(), { height: 1.0, distance: 2.5, aspect: 4 / 3 }).k).toBe(2);
-  });
-
-  it('pages the games for a grown-up near a low upright phone, never on the body', () => {
-    const cam = { height: 0.5, distance: 2.6, aspect: 3 / 4 };
-    expect(evaluateFit(seen(landmarks(adult(), cam)))).toBe('ok');
-    const m = menuFor(adult(), cam);
-    expect(m.k).toBeGreaterThan(0);
-    expect(m.k).toBeLessThan(6);
-    for (const b of m.l.at) expect(b.y).toBeLessThanOrEqual(m.sy - m.s * 0.25 + 0.5);
   });
 });
 

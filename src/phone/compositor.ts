@@ -34,8 +34,6 @@ export class Compositor {
   private backdrop: Backdrop | null = null;
   private lastDraw = 0;
   private readonly t0 = performance.now();
-  /** TEMPORARY debug counters for the background cut-out log. */
-  readonly debug = { plain: 0, composed: 0, mask: '' };
 
   constructor() {
     const out = document.createElement('canvas') as CaptureCanvas;
@@ -73,11 +71,9 @@ export class Compositor {
     if (mask) this.takeMask(mask, now);
     const x = this.ctx;
     if (!this.maskPixels || now - this.maskAt > MASK_STALE_MS) {
-      this.debug.plain++;
       x.drawImage(video, 0, 0, w, h);
       return;
     }
-    this.debug.composed++;
     // the child: camera frame, kept only where the silhouette is
     const p = this.pctx;
     p.globalCompositeOperation = 'source-over';
@@ -102,19 +98,6 @@ export class Compositor {
       const px = this.maskPixels.data;
       for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = 255;
     }
-    let mn = Infinity;
-    let mx = -Infinity;
-    let sum = 0;
-    let person = 0;
-    for (let i = 0; i < width * height; i++) {
-      const v = data[i];
-      if (v < mn) mn = v;
-      if (v > mx) mx = v;
-      sum += v;
-      if (v > LOW) person++;
-    }
-    const n = width * height;
-    this.debug.mask = width + 'x' + height + ' len ' + data.length + ' min ' + mn.toFixed(3) + ' max ' + mx.toFixed(3) + ' mean ' + (sum / n).toFixed(3) + ' person ' + ((100 * person) / n).toFixed(1) + '%';
     const px = this.maskPixels.data;
     const span = HIGH - LOW;
     for (let i = 0, j = 3; i < width * height; i++, j += 4) {
@@ -123,24 +106,6 @@ export class Compositor {
     }
     this.mctx.putImageData(this.maskPixels, 0, 0);
     this.maskAt = now;
-  }
-
-  /** TEMPORARY: share of the cut-out child picture that is not see-through, in percent, plus sizes. */
-  debugPicture(video: HTMLVideoElement): string {
-    const w = this.person.width;
-    const h = this.person.height;
-    let filled = 0;
-    let total = 0;
-    try {
-      const d = this.pctx.getImageData(0, 0, w, h).data;
-      for (let i = 3; i < d.length; i += 4 * 16) {
-        total++;
-        if (d[i] > 0) filled++;
-      }
-    } catch (err) {
-      return 'picture read failed ' + String(err);
-    }
-    return 'video ' + video.videoWidth + 'x' + video.videoHeight + ' out ' + this.out.width + 'x' + this.out.height + ' child filled ' + (total ? ((100 * filled) / total).toFixed(1) : '0') + '%';
   }
 
   stop(): void {

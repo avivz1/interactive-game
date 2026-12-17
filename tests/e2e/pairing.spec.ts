@@ -146,8 +146,8 @@ test('setup leads to the menu, a full Tickle Pop round, and back', async ({ brow
   // The synthetic body is fully visible, so setup completes on its own.
   await expect.poll(() => debugValue(tv, 'scene'), { timeout: 15_000 }).toBe('menu');
 
-  // TV check opens with ▼ and closes with OK.
-  await tv.keyboard.press('ArrowDown');
+  // TV check opens with ▶ and closes with OK.
+  await tv.keyboard.press('ArrowRight');
   await expect.poll(() => debugValue(tv, 'scene')).toBe('check');
   await tv.keyboard.press('Enter');
   await expect.poll(() => debugValue(tv, 'scene')).toBe('menu');
@@ -168,16 +168,28 @@ test('setup leads to the menu, a full Tickle Pop round, and back', async ({ brow
   await expect.poll(() => debugValue(tv, 'scene'), { timeout: 15_000 }).toBe('menu');
 });
 
-test('menu: when the games do not all fit, a quick sweep of the hand flips the page', async ({ browser }) => {
+test('menu: the games stay in one column in the same place while the child moves', async ({ browser }) => {
   const tv = await openTv(browser);
   await pairPhone(browser, tv, '/phone/?pose=synthetic&act=swipe');
   await expectStreaming(tv);
   await expect.poll(() => debugValue(tv, 'scene'), { timeout: 15_000 }).toBe('menu');
-  // the test figure's head is near the top of the picture: two games at a time
-  await expect.poll(() => debugValue(tv, 'menuPer'), { timeout: 5_000 }).toBe(2);
-  const first = (await debugValue(tv, 'menuPage')) as number;
-  await expect.poll(() => debugValue(tv, 'menuPage'), { timeout: 15_000 }).not.toBe(first);
-  expect(await debugValue(tv, 'scene')).toBe('menu');
+  await expect.poll(() => debugValue(tv, 'menuTop'), { timeout: 5_000 }).toBeGreaterThan(0);
+  const place = async () => [await debugValue(tv, 'menuX'), await debugValue(tv, 'menuTop'), await debugValue(tv, 'menuR')];
+  const first = await place();
+  for (let i = 0; i < 4; i++) {
+    await tv.waitForTimeout(1000);
+    if ((await debugValue(tv, 'scene')) !== 'menu') break; // a hand may pick a game: that's fine too
+    expect(await place()).toEqual(first);
+  }
+});
+
+test('in a game, a hand held on the X for 3 s goes back to the menu', async ({ browser }) => {
+  const tv = await openTv(browser, '/tv/?round=60');
+  await pairPhone(browser, tv, '/phone/?pose=synthetic&act=leave');
+  await expectStreaming(tv);
+  await openGame(tv, 'freeze-dance', 2);
+  await expect.poll(() => debugValue(tv, 'leaveProgress'), { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect.poll(() => debugValue(tv, 'scene'), { timeout: 20_000 }).toBe('menu');
 });
 
 test('Hebrew by default, and the language chosen on the phone reaches the TV', async ({ browser }) => {
@@ -210,11 +222,11 @@ const DRAWING_PHONE = '/phone/?pose=synthetic&act=draw';
 const GAMES = ['tickle-pop', 'draw-alive', 'freeze-dance', 'mirror-monster', 'bubble-beat', 'boop-transform'];
 
 /**
- * Opens a game from the menu with the remote: ▶ (×5) to the rightmost bubble,
- * then ◀ `lefts` times, then OK. If a hand picked another game on its own,
+ * Opens a game from the menu with the remote: ▲ to the top of the column,
+ * then ▼ `downs` times, then OK. If a hand picked another game on its own,
  * goes back and tries again.
  */
-async function openGame(tv: Page, scene: string, lefts: number): Promise<void> {
+async function openGame(tv: Page, scene: string, downs: number): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     await expect.poll(() => debugValue(tv, 'scene'), { timeout: 15_000 }).toMatch(/^(menu|tickle-pop|draw-alive|freeze-dance|mirror-monster|bubble-beat|boop-transform)$/);
     const now = (await debugValue(tv, 'scene')) as string;
@@ -223,9 +235,8 @@ async function openGame(tv: Page, scene: string, lefts: number): Promise<void> {
       await tv.keyboard.press('Escape');
       await expect.poll(() => debugValue(tv, 'scene'), { timeout: 5_000 }).toBe('menu');
     }
-    await tv.waitForTimeout(300); // bubbles settle above the child
-    for (let i = 0; i < GAMES.length; i++) await tv.keyboard.press('ArrowRight');
-    for (let i = 0; i < lefts; i++) await tv.keyboard.press('ArrowLeft');
+    for (let i = 0; i < GAMES.length; i++) await tv.keyboard.press('ArrowUp');
+    for (let i = 0; i < downs; i++) await tv.keyboard.press('ArrowDown');
     let reached = '';
     await expect
       .poll(
@@ -367,7 +378,7 @@ test('Mirror Monster: copying the arms-up pose earns a star', async ({ browser }
   const tv = await openTv(browser, '/tv/?round=12');
   await pairPhone(browser, tv, '/phone/?pose=synthetic&act=armsup');
   await expectStreaming(tv);
-  await openGame(tv, 'mirror-monster', 3); // the fourth bubble
+  await openGame(tv, 'mirror-monster', 3); // the fourth game
   await expect.poll(() => debugValue(tv, 'poseId'), { timeout: 10_000 }).toBe('arms-up');
   await expect.poll(() => debugValue(tv, 'wins'), { timeout: 25_000 }).toBeGreaterThanOrEqual(1);
   await expect.poll(() => debugValue(tv, 'ended'), { timeout: 30_000 }).toBe(true);
@@ -379,7 +390,7 @@ test('Bubble Beat: a dancing child pops bubbles on the beat', async ({ browser }
   const tv = await openTv(browser, '/tv/?round=16');
   await pairPhone(browser, tv, '/phone/?pose=synthetic&act=dance');
   await expectStreaming(tv);
-  await openGame(tv, 'bubble-beat', 4); // the fifth bubble
+  await openGame(tv, 'bubble-beat', 4); // the fifth game
   await expect.poll(() => debugValue(tv, 'brPhase'), { timeout: 10_000 }).toBe('play');
   await expect.poll(() => debugValue(tv, 'ended'), { timeout: 40_000 }).toBe(true);
   expect(await debugValue(tv, 'total')).toBeGreaterThanOrEqual(3);
@@ -392,7 +403,7 @@ test('Boop to Transform: swinging arms boop eggs until they turn into surprises'
   const tv = await openTv(browser, '/tv/?round=25');
   await pairPhone(browser, tv, '/phone/?pose=synthetic&act=sweep');
   await expectStreaming(tv);
-  await openGame(tv, 'boop-transform', 5); // the sixth bubble is the leftmost
+  await openGame(tv, 'boop-transform', 5); // the sixth game, at the bottom
   await expect.poll(() => debugValue(tv, 'btPhase'), { timeout: 10_000 }).toBe('play');
   await expect.poll(() => debugValue(tv, 'ended'), { timeout: 45_000 }).toBe(true);
   expect(await debugValue(tv, 'boops')).toBeGreaterThanOrEqual(3);

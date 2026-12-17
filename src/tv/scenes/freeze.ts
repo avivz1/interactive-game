@@ -15,6 +15,7 @@ const RESULTS_SEC = 8;
 
 export class FreezeScene implements Scene {
   readonly name = 'freeze-dance';
+  readonly leaveButton = true;
   private readonly game: FreezeDance;
   private readonly meter = new MotionMeter();
   private readonly effects = new Effects();

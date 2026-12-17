@@ -52,6 +52,7 @@ class SongClock {
 
 export class RhythmScene implements Scene {
   readonly name = 'bubble-beat';
+  readonly leaveButton = true;
   private readonly game: RhythmGame;
   private readonly effects = new Effects();
   private readonly limbs = new Limbs();

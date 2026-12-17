@@ -30,6 +30,7 @@ function outward(seg: Segment, deg: number): number {
 
 export class MirrorScene implements Scene {
   readonly name = 'mirror-monster';
+  readonly leaveButton = true;
   private readonly game: MirrorGame;
   private readonly effects = new Effects();
   private clock = 0;

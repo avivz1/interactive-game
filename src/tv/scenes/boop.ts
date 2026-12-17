@@ -20,6 +20,7 @@ const NO_FEET_SEC = 1.5;
 
 export class BoopScene implements Scene {
   readonly name = 'boop-transform';
+  readonly leaveButton = true;
   private readonly game: BoopGame;
   private readonly effects = new Effects();
   private readonly limbs = new Limbs();

@@ -122,9 +122,6 @@ export class MediaPipePose implements PoseSource {
   private maskWay: MaskWay = 'f32';
   private maskOk = false;
   private emptyMasks = 0;
-  /** TEMPORARY debug counters for the background cut-out log. */
-  readonly debug = { frames: 0, withBody: 0, withMasks: 0, maskKind: '', maskErr: '', maskWay: 'f32' as MaskWay, maskOk: false };
-
   get fps(): number {
     return this.rate.value;
   }
@@ -229,9 +226,6 @@ export class MediaPipePose implements PoseSource {
         landmarks = first.map((p) => ({ x: p.x, y: p.y, visibility: p.visibility }));
       }
       const m = res.segmentationMasks && res.segmentationMasks[0];
-      this.debug.frames++;
-      if (landmarks) this.debug.withBody++;
-      if (m) this.debug.withMasks++;
       if (this.wantMask && landmarks && m) mask = this.readMask(m);
       if (typeof res.close === 'function') res.close();
     } catch {
@@ -260,8 +254,6 @@ export class MediaPipePose implements PoseSource {
     }
     let mask: MaskFrame | null = null;
     try {
-      const mm = m as unknown as { hasFloat32Array?: () => boolean; hasUint8Array?: () => boolean; hasWebGLTexture?: () => boolean };
-      this.debug.maskKind = 'f32 ' + !!mm.hasFloat32Array?.() + ' u8 ' + !!mm.hasUint8Array?.() + ' gl ' + !!mm.hasWebGLTexture?.();
       if (this.maskWay === 'u8') {
         const b = m.getAsUint8Array();
         const data = new Float32Array(b.length);
@@ -276,21 +268,18 @@ export class MediaPipePose implements PoseSource {
         // copy: the mask's memory is freed after this frame
         mask = { data: new Float32Array(m.getAsFloat32Array()), width: m.width, height: m.height };
       }
-    } catch (err) {
-      this.debug.maskErr = this.maskWay + ': ' + String(err instanceof Error ? err.message : err).slice(0, 120);
+    } catch {
       mask = null;
     }
     if (this.maskOk) return mask;
     if (mask && maskHasContent(mask.data)) {
       this.maskOk = true;
-      this.debug.maskOk = true;
       return mask;
     }
     if (++this.emptyMasks >= EMPTY_MASK_FRAMES) {
       this.emptyMasks = 0;
       const i = MASK_WAYS.indexOf(this.maskWay as (typeof MASK_WAYS)[number]);
       this.maskWay = i >= 0 && i < MASK_WAYS.length - 1 ? MASK_WAYS[i + 1] : 'none';
-      this.debug.maskWay = this.maskWay;
     }
     return null;
   }
@@ -447,6 +436,24 @@ export function syntheticArmsUp(tSec: number): Landmark[] {
   set(LM.leftWrist, 0.69, 0.14);
   set(LM.rightElbow, 0.36, 0.24);
   set(LM.rightWrist, 0.31, 0.14);
+  return pts;
+}
+
+/**
+ * The synthetic figure reaching both hands up and out toward the top corners,
+ * as far as an arm goes (`act=leave`, for the X that leaves a game).
+ */
+export function syntheticLeaver(): Landmark[] {
+  const pts = syntheticFigure(0);
+  const reach = (shoulder: number, elbow: number, wrist: number, tx: number, ty: number) => {
+    const s = pts[shoulder];
+    const e = { x: s.x + (tx - s.x) * 0.45, y: s.y + (ty - s.y) * 0.45 };
+    pts[elbow] = { x: e.x, y: e.y, visibility: 0.99 };
+    // the palm sits past the wrist along the forearm: put the wrist so the palm lands on the target
+    pts[wrist] = { x: (tx + 0.35 * e.x) / 1.35, y: (ty + 0.35 * e.y) / 1.35, visibility: 0.99 };
+  };
+  reach(LM.leftShoulder, LM.leftElbow, LM.leftWrist, 0.806, 0.17);
+  reach(LM.rightShoulder, LM.rightElbow, LM.rightWrist, 0.194, 0.17);
   return pts;
 }
 

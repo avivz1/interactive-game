@@ -7,6 +7,7 @@ import { isRtl, onLangChange, t } from '../shared/i18n';
 import type { Landmark } from '../shared/landmarks';
 import { containRect, type Rect } from '../shared/mapping';
 import type { Sound } from './audio';
+import { LeaveButton } from './leave-button';
 import type { LiveSession } from './session';
 
 export type Key = 'ok' | 'back' | 'left' | 'right' | 'up' | 'down';
@@ -33,6 +34,10 @@ export interface Scene {
   render(ctx: CanvasRenderingContext2D, frame: Frame): void;
   onKey?(key: Key): void;
   exit?(): void;
+  /** A game: shows the X that goes back to the menu (by sending it the 'back' key). */
+  readonly leaveButton?: boolean;
+  /** An area the X must not cover (the drawing board). */
+  leaveAvoid?(): Rect | null;
 }
 
 declare global {
@@ -74,6 +79,7 @@ export class Stage {
   readonly session: LiveSession;
   readonly sound: Sound;
   private scene: Scene | null = null;
+  private readonly leave = new LeaveButton();
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly banner: HTMLElement;
   private raf = 0;
@@ -112,6 +118,7 @@ export class Stage {
   go(scene: Scene): void {
     if (this.scene && this.scene.exit) this.scene.exit();
     this.scene = scene;
+    this.leave.reset();
     if (scene.enter) scene.enter();
     this.session.setScene(scene.name);
     this.debug({ scene: scene.name });
@@ -160,9 +167,18 @@ export class Stage {
       this.debug(st);
     }
     if (!this.scene || !this.ctx) return;
-    this.scene.update(frame);
+    const scene = this.scene;
+    scene.update(frame);
+    // (the scene may have changed itself during update)
+    const leaving = scene === this.scene && !!scene.leaveButton && this.leave.update(rect, frame.body, dt, scene.leaveAvoid ? scene.leaveAvoid() : null);
     this.ctx.clearRect(0, 0, width, height);
     this.scene.render(this.ctx, frame);
+    if (this.scene.leaveButton) this.leave.render(this.ctx);
+    this.debug({ leaveProgress: Math.round(this.leave.progress * 100) / 100 });
+    if (leaving && scene === this.scene && scene.onKey) {
+      this.sound.select();
+      scene.onKey('back');
+    }
   };
 
   dispose(): void {

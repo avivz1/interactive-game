@@ -32,6 +32,10 @@ export function drawInk(
   strokes.forEach((s, i) => {
     if (s.length < 2) return;
     tracePath(ctx, s, map);
+    // a dark edge keeps the light pen colours visible on the white paper background
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = width + Math.max(4, width * 0.35);
+    ctx.stroke();
     ctx.strokeStyle = PEN_COLORS[(colors[i] || 0) % PEN_COLORS.length];
     ctx.lineWidth = width;
     ctx.stroke();
