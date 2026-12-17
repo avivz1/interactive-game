@@ -30,3 +30,13 @@ describe('game backgrounds', () => {
     expect(parseCtl('{"t":"scene","scene":"' + 'a'.repeat(41) + '"}')).toBeNull();
   });
 });
+
+describe('silhouette check', () => {
+  it('tells an empty silhouette from one with a child in it', async () => {
+    const { maskHasContent } = await import('../../src/phone/mask-read');
+    expect(maskHasContent(new Float32Array(100_000))).toBe(false);
+    const d = new Float32Array(100_000);
+    d.fill(0.9, 40_000, 60_000);
+    expect(maskHasContent(d)).toBe(true);
+  });
+});

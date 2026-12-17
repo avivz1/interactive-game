@@ -5,6 +5,7 @@
 import type * as Vision from '@mediapipe/tasks-vision';
 import type { Landmark } from '../shared/landmarks';
 import { LM, POSE_LANDMARK_COUNT } from '../shared/landmarks';
+import { maskHasContent, readMaskTexture } from './mask-read';
 
 declare const __MEDIAPIPE_VERSION__: string;
 
@@ -24,6 +25,16 @@ const DOWNGRADE_MS = 45;
 const RETRY_FULL_MS = 60_000;
 /** ...at most this many times in all. */
 const MAX_FULL_TRIES = 3;
+/**
+ * Ways to read the silhouette, tried in order until one gives real values:
+ * MediaPipe's decimal numbers, its 8-bit numbers, our own 8-bit read from the
+ * graphics chip, and last MediaPipe on the processor (slower, but always readable).
+ */
+export const MASK_WAYS = ['f32', 'u8', 'gl', 'cpu'] as const;
+export type MaskWay = (typeof MASK_WAYS)[number] | 'none';
+/** A way is given up after this many frames with a body but an empty silhouette. */
+const EMPTY_MASK_FRAMES = 15;
+
 /** Detection, presence and tracking confidence (MediaPipe's default is 0.5): small or far players are found more often. */
 const MIN_CONFIDENCE = 0.4;
 
@@ -107,8 +118,12 @@ export class MediaPipePose implements PoseSource {
   private avgInfer = 0;
   delegate: 'GPU' | 'CPU' = 'GPU';
   wantMask = false;
+  /** How the silhouette is read now; `maskOk`: that way has given real values. */
+  private maskWay: MaskWay = 'f32';
+  private maskOk = false;
+  private emptyMasks = 0;
   /** TEMPORARY debug counters for the background cut-out log. */
-  readonly debug = { frames: 0, withBody: 0, withMasks: 0, maskKind: '', maskErr: '' };
+  readonly debug = { frames: 0, withBody: 0, withMasks: 0, maskKind: '', maskErr: '', maskWay: 'f32' as MaskWay, maskOk: false };
 
   get fps(): number {
     return this.rate.value;
@@ -217,16 +232,7 @@ export class MediaPipePose implements PoseSource {
       this.debug.frames++;
       if (landmarks) this.debug.withBody++;
       if (m) this.debug.withMasks++;
-      if (this.wantMask && landmarks && m) {
-        try {
-          const mm = m as unknown as { hasFloat32Array?: () => boolean; hasUint8Array?: () => boolean; hasWebGLTexture?: () => boolean };
-          this.debug.maskKind = 'f32 ' + !!mm.hasFloat32Array?.() + ' u8 ' + !!mm.hasUint8Array?.() + ' gl ' + !!mm.hasWebGLTexture?.();
-          // copy: the mask's memory is freed below
-          mask = { data: new Float32Array(m.getAsFloat32Array()), width: m.width, height: m.height };
-        } catch (err) {
-          this.debug.maskErr = String(err instanceof Error ? err.message : err).slice(0, 120);
-        }
-      }
+      if (this.wantMask && landmarks && m) mask = this.readMask(m);
       if (typeof res.close === 'function') res.close();
     } catch {
       return;
@@ -236,6 +242,57 @@ export class MediaPipePose implements PoseSource {
     this.rate.tick();
     this.onPose(landmarks, captureTime, mask);
     this.maybeSwitch();
+  }
+
+  /**
+   * The silhouette, read the current way. A way that keeps giving empty
+   * silhouettes while a body is seen is dropped for the next one; until a way
+   * has proved itself nothing is returned (the plain camera picture is shown).
+   */
+  private readMask(m: Vision.MPMask): MaskFrame | null {
+    if (this.maskWay === 'none') return null;
+    if (this.maskWay === 'cpu' && this.delegate === 'GPU') {
+      if (!this.switching) {
+        this.delegate = 'CPU';
+        void this.swapTo(this.currentModel);
+      }
+      return null;
+    }
+    let mask: MaskFrame | null = null;
+    try {
+      const mm = m as unknown as { hasFloat32Array?: () => boolean; hasUint8Array?: () => boolean; hasWebGLTexture?: () => boolean };
+      this.debug.maskKind = 'f32 ' + !!mm.hasFloat32Array?.() + ' u8 ' + !!mm.hasUint8Array?.() + ' gl ' + !!mm.hasWebGLTexture?.();
+      if (this.maskWay === 'u8') {
+        const b = m.getAsUint8Array();
+        const data = new Float32Array(b.length);
+        for (let i = 0; i < b.length; i++) data[i] = b[i] / 255;
+        mask = { data, width: m.width, height: m.height };
+      } else if (this.maskWay === 'gl' && m.hasWebGLTexture()) {
+        const gl = m.canvas ? (m.canvas.getContext('webgl2') as WebGL2RenderingContext | null) : null;
+        if (!gl) throw new Error('no webgl2 context');
+        mask = readMaskTexture(gl, m.getAsWebGLTexture(), m.width, m.height);
+      } else {
+        // 'f32', 'cpu' (MediaPipe then hands out decimal numbers itself), or 'gl' without a texture
+        // copy: the mask's memory is freed after this frame
+        mask = { data: new Float32Array(m.getAsFloat32Array()), width: m.width, height: m.height };
+      }
+    } catch (err) {
+      this.debug.maskErr = this.maskWay + ': ' + String(err instanceof Error ? err.message : err).slice(0, 120);
+      mask = null;
+    }
+    if (this.maskOk) return mask;
+    if (mask && maskHasContent(mask.data)) {
+      this.maskOk = true;
+      this.debug.maskOk = true;
+      return mask;
+    }
+    if (++this.emptyMasks >= EMPTY_MASK_FRAMES) {
+      this.emptyMasks = 0;
+      const i = MASK_WAYS.indexOf(this.maskWay as (typeof MASK_WAYS)[number]);
+      this.maskWay = i >= 0 && i < MASK_WAYS.length - 1 ? MASK_WAYS[i + 1] : 'none';
+      this.debug.maskWay = this.maskWay;
+    }
+    return null;
   }
 
   stop(): void {
