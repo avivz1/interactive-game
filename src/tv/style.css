@@ -75,6 +75,9 @@ p {
 .pair-col {
   margin: 0 4vw;
 }
+.pair-row.joined .join-hide {
+  display: none;
+}
 .qr {
   width: 34vh;
   height: 34vh;

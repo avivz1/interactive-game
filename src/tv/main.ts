@@ -161,16 +161,17 @@ function renderPairing(): void {
       { class: 'screen pairing' },
       languageButtons(),
       h('h1', { class: 'title', text: t('tv.title') }),
+      // after the phone joins only the animals stay: the phone asks the adult to compare them
       h(
         'div',
-        { class: view.joined ? 'pair-row hidden' : 'pair-row' },
-        h('div', { class: 'pair-col' }, qr, h('p', { class: 'small', text: t('tv.scan') })),
+        { class: view.joined ? 'pair-row joined' : 'pair-row' },
+        h('div', { class: 'pair-col join-hide' }, qr, h('p', { class: 'small', text: t('tv.scan') })),
         h(
           'div',
           { class: 'pair-col' },
-          h('p', { class: 'small', text: t('tv.or_open', { url: phoneUrl }), attrs: { dir: 'auto' } }),
+          h('p', { class: 'small join-hide', text: t('tv.or_open', { url: phoneUrl }), attrs: { dir: 'auto' } }),
           // digits stay left-to-right even inside Hebrew/Arabic text
-          h('div', { class: 'code', testid: 'pair-code', text: formatCode(session.code), attrs: { dir: 'ltr' } }),
+          h('div', { class: 'code join-hide', testid: 'pair-code', text: formatCode(session.code), attrs: { dir: 'ltr' } }),
           h('p', { class: 'small', text: t('tv.phone_will_show') }),
           h('div', { class: 'emoji', testid: 'pair-emoji', text: emoji.symbols }),
           h('div', { class: 'small', testid: 'pair-emoji-names', text: emoji.names }),
@@ -267,7 +268,7 @@ async function startPairing(): Promise<void> {
         deadline = Math.max(deadline, Date.now() + PHONE_SETUP_GRACE_MS);
         if (pairingView) pairingView.joined = true;
         const row = root.querySelector('.pair-row');
-        if (row) row.className = 'pair-row hidden';
+        if (row) row.className = 'pair-row joined';
         setStatus('tv.phone_found');
         onOk = () => void startPairing();
       }

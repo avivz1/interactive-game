@@ -107,6 +107,8 @@ export class MediaPipePose implements PoseSource {
   private avgInfer = 0;
   delegate: 'GPU' | 'CPU' = 'GPU';
   wantMask = false;
+  /** TEMPORARY debug counters for the background cut-out log. */
+  readonly debug = { frames: 0, withBody: 0, withMasks: 0, maskKind: '', maskErr: '' };
 
   get fps(): number {
     return this.rate.value;
@@ -212,9 +214,18 @@ export class MediaPipePose implements PoseSource {
         landmarks = first.map((p) => ({ x: p.x, y: p.y, visibility: p.visibility }));
       }
       const m = res.segmentationMasks && res.segmentationMasks[0];
+      this.debug.frames++;
+      if (landmarks) this.debug.withBody++;
+      if (m) this.debug.withMasks++;
       if (this.wantMask && landmarks && m) {
-        // copy: the mask's memory is freed below
-        mask = { data: new Float32Array(m.getAsFloat32Array()), width: m.width, height: m.height };
+        try {
+          const mm = m as unknown as { hasFloat32Array?: () => boolean; hasUint8Array?: () => boolean; hasWebGLTexture?: () => boolean };
+          this.debug.maskKind = 'f32 ' + !!mm.hasFloat32Array?.() + ' u8 ' + !!mm.hasUint8Array?.() + ' gl ' + !!mm.hasWebGLTexture?.();
+          // copy: the mask's memory is freed below
+          mask = { data: new Float32Array(m.getAsFloat32Array()), width: m.width, height: m.height };
+        } catch (err) {
+          this.debug.maskErr = String(err instanceof Error ? err.message : err).slice(0, 120);
+        }
       }
       if (typeof res.close === 'function') res.close();
     } catch {

@@ -83,6 +83,10 @@ test('phone joins with the typed code, confirms the emoji and streams to the TV'
   await phone.getByTestId('code-input').fill(code);
   await phone.getByTestId('join').click();
   await expect(phone.getByTestId('confirm-emoji-names')).toHaveText(tvEmoji!);
+  // the TV keeps showing the animals while the phone asks to compare them; the code is gone
+  await expect(tv.getByTestId('pair-code')).toBeHidden({ timeout: 10_000 });
+  await expect(tv.getByTestId('pair-emoji-names')).toBeVisible();
+  await expect(tv.getByTestId('pair-emoji-names')).toHaveText(tvEmoji!);
   await phone.getByTestId('confirm-yes').click();
 
   await expect(phone.getByTestId('live')).toBeVisible({ timeout: 30_000 });
